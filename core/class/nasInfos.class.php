@@ -16,19 +16,20 @@
  * along with Jeedom. If not, see <http://www.gnu.org/licenses/>.
  */
 
-require_once __DIR__  . '/../../../../core/php/core.inc.php';
+require_once __DIR__ . '/../../../../core/php/core.inc.php';
 
 class nasInfos extends eqLogic
 {
+    private const DEFAULT_SNMP_TIMEOUT_MS = 1000;
+    private const DEFAULT_SNMP_RETRIES = 2;
+
     // Statut des dépendances
     //
     public static function dependancy_info()
     {
         $return = array();
         $return['log'] = 'nasInfos_dep';
-        $cmd = "dpkg -l php*-snmp*| grep snmp";
-        exec($cmd, $output, $returnVar);
-        if ($output[0] != "") {
+        if (extension_loaded('snmp') && function_exists('snmp2_get')) {
             $return['state'] = 'ok';
         } else {
             $return['state'] = 'nok';
@@ -38,147 +39,302 @@ class nasInfos extends eqLogic
 
     // Installation des dépendances
     //
-    public function dependancy_install()
+    public static function dependancy_install()
     {
-        log::add('nasInfos', 'info', 'Installation des dependances php-snmp');
-        passthru('sudo apt install php-snmp -y >> ' . log::getPathToLog('printerStatus_dep') . ' 2>&1 &');
+        log::remove('nasInfos_dep');
+        log::add('nasInfos', 'info', 'Installation des dépendances php-snmp');
+        $logFile = escapeshellarg(log::getPathToLog('nasInfos_dep'));
+        $cmd = '(sudo DEBIAN_FRONTEND=noninteractive apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y php-snmp && (sudo systemctl reload apache2 || true)) >> ' . $logFile . ' 2>&1 &';
+        passthru($cmd);
+    }
+
+    // Validation stricte du nom de fichier modèle NAS
+    //
+    private static function sanitizeNasName($nomNas)
+    {
+        $nomNas = trim((string) $nomNas);
+        if ($nomNas === '') {
+            throw new Exception(__('Le nom du modèle NAS ne peut pas être vide.', __FILE__));
+        }
+        if (!preg_match('/^[a-zA-Z0-9_-]+$/', $nomNas)) {
+            throw new Exception(__('Nom de modèle NAS invalide (caractères autorisés : lettres, chiffres, - et _).', __FILE__));
+        }
+        if (strtolower($nomNas) === 'conversions') {
+            throw new Exception(__('Le nom "conversions" est réservé.', __FILE__));
+        }
+        return $nomNas;
+    }
+
+    // Validation de l'adresse IP ou du nom d'hôte
+    //
+    private static function isValidHost($host)
+    {
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return true;
+        }
+        if (filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false) {
+            return true;
+        }
+        return false;
+    }
+
+    // Chargement et indexation par OID du fichier conversions.json
+    //
+    private static function loadConversions()
+    {
+        $jsonFile = __DIR__ . '/../../data/conversions.json';
+        if (!is_readable($jsonFile)) {
+            return array();
+        }
+        $content = file_get_contents($jsonFile);
+        if ($content === false) {
+            return array();
+        }
+        $decoded = json_decode($content, true);
+        if (json_last_error() !== JSON_ERROR_NONE || !is_array($decoded)) {
+            log::add('nasInfos', 'warning', __('Fichier conversions.json invalide : ', __FILE__) . json_last_error_msg());
+            return array();
+        }
+
+        $indexed = array();
+        foreach ($decoded as $entry) {
+            if (!isset($entry['oid']) || !isset($entry['conversions']) || !is_array($entry['conversions'])) {
+                continue;
+            }
+            $map = array();
+            foreach ($entry['conversions'] as $conv) {
+                if (isset($conv['de']) && array_key_exists('vers', $conv)) {
+                    $map[(string) $conv['de']] = $conv['vers'];
+                }
+            }
+            $indexed[(string) $entry['oid']] = array(
+                'defaut' => isset($entry['defaut']) ? $entry['defaut'] : 'Unknown',
+                'map' => $map,
+            );
+        }
+        return $indexed;
+    }
+
+    // Lecture d'un OID via SNMP v1 ou v2c
+    //
+    private static function readSnmpValue($host, $community, $oid, $version, $timeoutUs, $retries)
+    {
+        if ($version === '1') {
+            return @snmpget($host, $community, $oid, $timeoutUs, $retries);
+        }
+        return @snmp2_get($host, $community, $oid, $timeoutUs, $retries);
     }
 
     public function rafraichir()
     {
-        $adresseIp = $this->getConfiguration('adresse_ip', '');
-        $community = $this->getConfiguration('community', '');
+        $adresseIp = trim((string) $this->getConfiguration('adresse_ip', ''));
+        $community = trim((string) $this->getConfiguration('community', ''));
 
-        $array = array();
-
-        $json_file = __DIR__ . '/../../data/conversions.json';
-
-        $string = file_get_contents($json_file);
-        $array = json_decode($string, true);
-
-        if (($adresseIp === '') || (community === '')) {
+        if ($adresseIp === '' || $community === '') {
             return;
         }
 
-        $ping_check=exec('/bin/ping -c2 -q -w2 '.$adresseIp.' | grep transmitted | cut -f3 -d"," | cut -f1 -d"," | cut -f1 -d"%"');
-        if ($ping_check != 0) {
-            $this->getCmd(null, 'state')->event('Hors ligne');
+        if (!self::isValidHost($adresseIp)) {
+            log::add('nasInfos', 'error', __('Adresse IP ou nom d\'hôte invalide : ', __FILE__) . $adresseIp);
             return;
-        } else {
-            $this->getCmd(null, 'state')->event('En ligne');
         }
+
+        $pingOutput = array();
+        $pingReturn = 1;
+        exec('/bin/ping -c 2 -W 2 ' . escapeshellarg($adresseIp) . ' > /dev/null 2>&1', $pingOutput, $pingReturn);
+        if ($pingReturn !== 0) {
+            $this->checkAndUpdateCmd('state', 'Hors ligne');
+            return;
+        }
+        $this->checkAndUpdateCmd('state', 'En ligne');
+
+        if (!extension_loaded('snmp')) {
+            log::add('nasInfos', 'error', __('L\'extension PHP SNMP n\'est pas chargée. Veuillez installer les dépendances.', __FILE__));
+            return;
+        }
+
+        $conversions = self::loadConversions();
+        $snmpVersion = (string) $this->getConfiguration('snmp_version', '2c');
+        $timeoutMs = (int) $this->getConfiguration('snmp_timeout', self::DEFAULT_SNMP_TIMEOUT_MS);
+        if ($timeoutMs < 100) {
+            $timeoutMs = self::DEFAULT_SNMP_TIMEOUT_MS;
+        }
+        $timeoutUs = $timeoutMs * 1000;
 
         try {
             snmp_set_valueretrieval(SNMP_VALUE_PLAIN);
             foreach ($this->getCmd('info') as $cmd) {
                 $logicalId = $cmd->getLogicalId();
-                if (($logicalId != 'refresh') && ($logicalId != 'state')) {
-                    $oid = $cmd->getConfiguration('oid', '');
-                    if ($oid !== '') {
-                        $value = snmp2_get($adresseIp, $community, $oid, 250000, 1);
+                if ($logicalId === 'refresh' || $logicalId === 'state') {
+                    continue;
+                }
+                $oid = trim((string) $cmd->getConfiguration('oid', ''));
+                if ($oid === '') {
+                    continue;
+                }
 
-                        $n = count($array);
-                        for ($i=0; $i<$n; $i++) {
-                            $oidConv = $array[$i]['oid'];
-                            $defaut = $array[$i]['defaut'];
-                            if ($oid == $oidConv) {
-                                $nn = count($array[$i]['conversions']);
+                $value = self::readSnmpValue($adresseIp, $community, $oid, $snmpVersion, $timeoutUs, self::DEFAULT_SNMP_RETRIES);
+                if ($value === false) {
+                    log::add('nasInfos', 'warning', sprintf(__('Echec de lecture SNMP (%s) sur %s pour la commande "%s"', __FILE__), $oid, $adresseIp, $cmd->getName()));
+                    continue;
+                }
 
-                                $bFind = false;
-                                for ($j=0; $j<$nn; $j++) {
-                                    if ($value == $array[$i]['conversions'][$j]['de']) {
-                                        $value = $array[$i]['conversions'][$j]['vers'];
-                                        $bFind = true;
-                                        break;
-                                    }
-                                }
-                                if ($bFind == false) {
-                                    $value = $defaut;
-                                }
-                            }
-                        }
-
-                        if ($value !== false) {
-                            $cmd->event($value);
-                        }
+                if (isset($conversions[$oid])) {
+                    $key = (string) $value;
+                    if (array_key_exists($key, $conversions[$oid]['map'])) {
+                        $value = $conversions[$oid]['map'][$key];
+                    } else {
+                        $value = $conversions[$oid]['defaut'];
                     }
                 }
+
+                $cmd->event($value);
             }
         } catch (Throwable $t) {
             log::add('nasInfos', 'error', $t->getMessage());
-        } catch (Exception $e) {
-            log::add('nasInfos', 'error', $e->getMessage());
         }
-
-        return;
     }
 
     public function importer($nomNas)
     {
-        $array = array();
+        $safeName = self::sanitizeNasName($nomNas);
+        $jsonFile = __DIR__ . '/../../data/' . $safeName . '.json';
 
-        $json_file = __DIR__ . '/../../data/'.$nomNas.'.json';
+        if (!is_readable($jsonFile)) {
+            throw new Exception(__('Fichier modèle introuvable ou illisible : ', __FILE__) . $safeName);
+        }
 
-        $string = file_get_contents($json_file);
+        $string = file_get_contents($jsonFile);
+        if ($string === false) {
+            throw new Exception(__('Impossible de lire le fichier modèle : ', __FILE__) . $safeName);
+        }
+
         $array = json_decode($string, true);
+        if (json_last_error() !== JSON_ERROR_NONE || !is_array($array)) {
+            throw new Exception(__('Fichier modèle JSON invalide : ', __FILE__) . json_last_error_msg());
+        }
 
+        // Indexer les commandes info existantes par OID pour préserver les historiques et scénarios
+        $existingByOid = array();
+        $toRemove = array();
         foreach ($this->getCmd('info') as $cmd) {
             $logicalId = $cmd->getLogicalId();
-            if (($logicalId != 'refresh') && ($logicalId != 'state')) {
-                $cmd->remove();
+            if ($logicalId === 'refresh' || $logicalId === 'state') {
+                continue;
+            }
+            $oid = trim((string) $cmd->getConfiguration('oid', ''));
+            if ($oid !== '' && !isset($existingByOid[$oid])) {
+                $existingByOid[$oid] = $cmd;
+            } else {
+                $toRemove[] = $cmd;
             }
         }
 
-        $n = count($array);
-        for ($i=0; $i<$n; $i++) {
-            $obj = new nasInfosCmd();
-            $obj->setName($array[$i]['name']);
-            $obj->setEqLogic_id($this->getId());
-            $obj->setConfiguration('oid', $array[$i]['oid']);
-            $obj->setType('info');
-            $obj->setSubType($array[$i]['subType']);
+        $importedOids = array();
+        foreach ($array as $item) {
+            if (!is_array($item) || empty($item['name']) || !isset($item['oid'])) {
+                continue;
+            }
+            $oid = trim((string) $item['oid']);
+            $subType = isset($item['subType']) ? (string) $item['subType'] : 'string';
+
+            if ($oid !== '' && isset($existingByOid[$oid])) {
+                $obj = $existingByOid[$oid];
+                $importedOids[$oid] = true;
+            } else {
+                $obj = new nasInfosCmd();
+                $obj->setEqLogic_id($this->getId());
+                $obj->setType('info');
+            }
+
+            $obj->setName((string) $item['name']);
+            $obj->setConfiguration('oid', $oid);
+            $obj->setSubType($subType);
+
+            if (array_key_exists('unite', $item)) {
+                $obj->setUnite((string) $item['unite']);
+            }
+            if (array_key_exists('minValue', $item)) {
+                $obj->setConfiguration('minValue', $item['minValue']);
+            }
+            if (array_key_exists('maxValue', $item)) {
+                $obj->setConfiguration('maxValue', $item['maxValue']);
+            }
+            if (array_key_exists('listValue', $item)) {
+                $obj->setConfiguration('listValue', $item['listValue']);
+            }
+            if (array_key_exists('isVisible', $item)) {
+                $obj->setIsVisible((int) $item['isVisible']);
+            }
+            if (array_key_exists('isHistorized', $item)) {
+                $obj->setIsHistorized((int) $item['isHistorized']);
+            }
+            if (array_key_exists('invertBinary', $item)) {
+                $obj->setDisplay('invertBinary', (int) $item['invertBinary']);
+            }
+
             $obj->save();
         }
 
-        $this->save();
+        // Supprimer les anciennes commandes qui ne font plus partie du modèle importé
+        foreach ($existingByOid as $oid => $cmd) {
+            if (!isset($importedOids[$oid])) {
+                $cmd->remove();
+            }
+        }
+        foreach ($toRemove as $cmd) {
+            $cmd->remove();
+        }
 
         return $array;
     }
 
     public function exporter($nomNas)
     {
+        $safeName = self::sanitizeNasName($nomNas);
+        $jsonFile = __DIR__ . '/../../data/' . $safeName . '.json';
+
         $array = array();
-
-        if ($nomNas === 'conversions' )
-        {
-            return array();
-        }
-
-        $json_file = __DIR__ . '/../../data/'.$nomNas.'.json';
-
         foreach ($this->getCmd('info') as $cmd) {
             $logicalId = $cmd->getLogicalId();
-            if (($logicalId != 'refresh') && ($logicalId != 'state')) {
-                $array[] = array('name'=>$cmd->getName(),'oid'=>$cmd->getConfiguration('oid', ''),'subType'=>$cmd->getSubType());
+            if ($logicalId === 'refresh' || $logicalId === 'state') {
+                continue;
             }
+            $entry = array(
+                'name' => $cmd->getName(),
+                'oid' => $cmd->getConfiguration('oid', ''),
+                'subType' => $cmd->getSubType(),
+                'unite' => $cmd->getUnite(),
+                'minValue' => $cmd->getConfiguration('minValue', ''),
+                'maxValue' => $cmd->getConfiguration('maxValue', ''),
+                'listValue' => $cmd->getConfiguration('listValue', ''),
+                'isVisible' => (int) $cmd->getIsVisible(),
+                'isHistorized' => (int) $cmd->getIsHistorized(),
+                'invertBinary' => (int) $cmd->getDisplay('invertBinary', 0),
+            );
+            $array[] = $entry;
         }
 
-        $json = json_encode($array, JSON_PRETTY_PRINT);
-        file_put_contents($json_file, $json);
+        $json = json_encode($array, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+        if ($json === false) {
+            throw new Exception(__('Erreur lors de l\'encodage JSON : ', __FILE__) . json_last_error_msg());
+        }
 
-        return array();
+        if (file_put_contents($jsonFile, $json . "\n") === false) {
+            throw new Exception(__('Impossible d\'écrire le fichier modèle : ', __FILE__) . $safeName);
+        }
+
+        return array('nomNas' => $safeName);
     }
 
     public static function periodique()
     {
-        foreach (self::byType('nasInfos') as $nasInfos) {
-            if ($nasInfos->getIsEnable() == 1) {
-                $cmd = $nasInfos->getCmd(null, 'refresh');
-                if (!is_object($cmd)) {
-                    continue;
-                }
-                $cmd->execCmd();
+        foreach (self::byType('nasInfos', true) as $nasInfos) {
+            $cmd = $nasInfos->getCmd(null, 'refresh');
+            if (!is_object($cmd)) {
+                continue;
             }
+            $cmd->execCmd();
         }
     }
 
@@ -298,7 +454,7 @@ class nasInfosCmd extends cmd
         $eqlogic = $this->getEqLogic();
         switch ($this->getLogicalId()) {
             case 'refresh':
-                $info = $eqlogic->rafraichir();
+                $eqlogic->rafraichir();
                 break;
         }
     }

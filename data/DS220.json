@@ -5,7 +5,7 @@
         "subType": "string"
     },
     {
-        "name": "Fabriquant UPS",
+        "name": "Fabricant UPS",
         "oid": "1.3.6.1.4.1.6574.4.1.2.0",
         "subType": "string"
     },
@@ -20,17 +20,17 @@
         "subType": "numeric"
     },
     {
-        "name": "Mod\u00e8le",
+        "name": "Modèle",
         "oid": "1.3.6.1.4.1.6574.1.5.1.0",
         "subType": "string"
     },
     {
-        "name": "Temp\u00e9rature disque 0",
+        "name": "Température disque 0",
         "oid": "1.3.6.1.4.1.6574.2.1.1.6.0",
         "subType": "numeric"
     },
     {
-        "name": "Temp\u00e9rature disque 1",
+        "name": "Température disque 1",
         "oid": "1.3.6.1.4.1.6574.2.1.1.6.1",
         "subType": "numeric"
     },
@@ -45,12 +45,12 @@
         "subType": "numeric"
     },
     {
-        "name": "Statut Syst\u00e8me",
+        "name": "Statut Système",
         "oid": "1.3.6.1.4.1.6574.1.1.0",
         "subType": "string"
     },
     {
-        "name": "Temp\u00e9rature Nas",
+        "name": "Température Nas",
         "oid": "1.3.6.1.4.1.6574.1.2.0",
         "subType": "numeric"
     },

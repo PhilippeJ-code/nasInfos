@@ -1,18 +1,16 @@
 <?php
-  if (!isConnect('admin')) 
-  {
-	 throw new Exception('{{401 - Accès non autorisé}}');
-  }
+if (!isConnect('admin')) {
+  throw new Exception('{{401 - Accès non autorisé}}');
+}
 
-  $plugin = plugin::byId('nasInfos');
-  sendVarToJS('eqType', $plugin->getId());
-  $eqLogics = eqLogic::byType($plugin->getId());
-
+$plugin = plugin::byId('nasInfos');
+sendVarToJS('eqType', $plugin->getId());
+$eqLogics = eqLogic::byType($plugin->getId());
 ?>
 
 <div class="row row-overflow">
   <div class="col-xs-12 eqLogicThumbnailDisplay">
-    <legend><i class="fas fa-cog"></i>  {{Gestion}}</legend>
+    <legend><i class="fas fa-cog"></i> {{Gestion}}</legend>
     <div class="eqLogicThumbnailContainer">
       <div class="cursor eqLogicAction logoPrimary" data-action="add">
         <i class="fas fa-plus-circle"></i>
@@ -26,31 +24,29 @@
       </div>
     </div>
     <legend><i class="fas fa-table"></i> {{Mes équipements}}</legend>
-	  <input class="form-control" placeholder="{{Rechercher}}" id="in_searchEqlogic" />
+    <input class="form-control" placeholder="{{Rechercher}}" id="in_searchEqlogic" />
     <div class="eqLogicThumbnailContainer">
       <?php
-
         // Affiche la liste des équipements
         //
-        foreach ($eqLogics as $eqLogic) 
-        {
-	        $opacity = ($eqLogic->getIsEnable()) ? '' : 'disableCard';
-	        echo '<div class="eqLogicDisplayCard cursor '.$opacity.'" data-eqLogic_id="' . $eqLogic->getId() . '">';
-	        echo '<img src="' . $plugin->getPathImgIcon() . '"/>';
-	        echo '<br>';
-	        echo '<span class="name">' . $eqLogic->getHumanName(true, true) . '</span>';
-	        echo '</div>';
+        foreach ($eqLogics as $eqLogic) {
+          $opacity = ($eqLogic->getIsEnable()) ? '' : 'disableCard';
+          echo '<div class="eqLogicDisplayCard cursor ' . $opacity . '" data-eqLogic_id="' . $eqLogic->getId() . '">';
+          echo '<img src="' . $plugin->getPathImgIcon() . '"/>';
+          echo '<br>';
+          echo '<span class="name">' . $eqLogic->getHumanName(true, true) . '</span>';
+          echo '</div>';
         }
       ?>
     </div>
   </div>
 
   <div class="col-xs-12 eqLogic" style="display: none;">
-		<div class="input-group pull-right" style="display:inline-flex">
-			<span class="input-group-btn">
-	   		<a class="btn btn-default btn-sm eqLogicAction roundedLeft" data-action="configure"><i class="fa fa-cogs"></i> {{Configuration avancée}}</a><a class="btn btn-default btn-sm eqLogicAction" data-action="copy"><i class="fas fa-copy"></i> {{Dupliquer}}</a><a class="btn btn-sm btn-success eqLogicAction" data-action="save"><i class="fas fa-check-circle"></i> {{Sauvegarder}}</a><a class="btn btn-danger btn-sm eqLogicAction roundedRight" data-action="remove"><i class="fas fa-minus-circle"></i> {{Supprimer}}</a>
-			</span>
-		</div>
+    <div class="input-group pull-right" style="display:inline-flex">
+      <span class="input-group-btn">
+        <a class="btn btn-default btn-sm eqLogicAction roundedLeft" data-action="configure"><i class="fa fa-cogs"></i> {{Configuration avancée}}</a><a class="btn btn-default btn-sm eqLogicAction" data-action="copy"><i class="fas fa-copy"></i> {{Dupliquer}}</a><a class="btn btn-sm btn-success eqLogicAction" data-action="save"><i class="fas fa-check-circle"></i> {{Sauvegarder}}</a><a class="btn btn-danger btn-sm eqLogicAction roundedRight" data-action="remove"><i class="fas fa-minus-circle"></i> {{Supprimer}}</a>
+      </span>
+    </div>
     <ul class="nav nav-tabs" role="tablist">
       <li role="presentation"><a href="#" class="eqLogicAction" aria-controls="home" role="tab" data-toggle="tab" data-action="returnToThumbnailDisplay"><i class="fa fa-arrow-circle-left"></i></a></li>
       <li role="presentation" class="active"><a href="#eqlogictab" aria-controls="home" role="tab" data-toggle="tab"><i class="fas fa-tachometer-alt"></i> {{Equipement}}</a></li>
@@ -70,25 +66,25 @@
               </div>
             </div>
             <div class="form-group">
-              <label class="col-sm-3 control-label" >{{Objet parent}}</label>
+              <label class="col-sm-3 control-label">{{Objet parent}}</label>
               <div class="col-sm-3">
                 <select id="sel_object" class="eqLogicAttr form-control" data-l1key="object_id">
                   <option value="">{{Aucun}}</option>
                   <?php
-                    foreach (jeeObject::all() as $object) 
-                    {
-	                    echo '<option value="' . $object->getId() . '">' . $object->getName() . '</option>';
+                    $options = '';
+                    foreach ((jeeObject::buildTree(null, false)) as $object) {
+                      $options .= '<option value="' . $object->getId() . '">' . str_repeat('&nbsp;&nbsp;', $object->getConfiguration('parentNumber')) . $object->getName() . '</option>';
                     }
+                    echo $options;
                   ?>
                 </select>
               </div>
             </div>
-	          <div class="form-group">
+            <div class="form-group">
               <label class="col-sm-3 control-label">{{Catégorie}}</label>
               <div class="col-sm-9">
                 <?php
-                  foreach (jeedom::getConfiguration('eqLogic:category') as $key => $value) 
-                  {
+                  foreach (jeedom::getConfiguration('eqLogic:category') as $key => $value) {
                     echo '<label class="checkbox-inline">';
                     echo '<input type="checkbox" class="eqLogicAttr" data-l1key="category" data-l2key="' . $key . '" />' . $value['name'];
                     echo '</label>';
@@ -96,19 +92,20 @@
                 ?>
               </div>
             </div>
-	          <div class="form-group">
-		          <label class="col-sm-3 control-label"></label>
-		          <div class="col-sm-9">
-			          <label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="isEnable" checked/>{{Activer}}</label>
-			          <label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="isVisible" checked/>{{Visible}}</label>
-		          </div>
-	          </div>
+            <div class="form-group">
+              <label class="col-sm-3 control-label"></label>
+              <div class="col-sm-9">
+                <label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="isEnable" checked/>{{Activer}}</label>
+                <label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="isVisible" checked/>{{Visible}}</label>
+              </div>
+            </div>
 
+            <legend><i class="fas fa-network-wired"></i> {{Paramètres SNMP}}</legend>
             <div class="form-group">
               <label class="col-sm-3 control-label">{{Adresse IP du NAS}}</label>
               <div class="col-sm-4">
                 <input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="adresse_ip"
-                  placeholder="{{Adresse IP}}" />
+                  placeholder="{{Adresse IP ou nom d'hôte}}" />
               </div>
             </div>
 
@@ -121,35 +118,44 @@
             </div>
 
             <div class="form-group">
+              <label class="col-sm-3 control-label">{{Version SNMP}}</label>
+              <div class="col-sm-4">
+                <select class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="snmp_version">
+                  <option value="2c" selected>SNMP v2c</option>
+                  <option value="1">SNMP v1</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="col-sm-3 control-label">{{Timeout SNMP (ms)}}</label>
+              <div class="col-sm-4">
+                <input type="number" min="100" step="100" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="snmp_timeout"
+                  placeholder="1000" />
+              </div>
+            </div>
+
+            <legend><i class="fas fa-exchange-alt"></i> {{Modèles de commandes}}</legend>
+            <div class="form-group">
               <label class="col-sm-3 control-label">{{Importation}}</label>
               <div class="col-sm-4">
-                <select class="configKey form-control" data-l1key="visuel" id="idListeNas">
-
+                <select class="form-control" id="idListeNas">
                   <?php
-
-                    $path = '/var/www/html/plugins/nasInfos/data/';
-                    $dp = opendir($path);
-                    $i=0;
-                    while ($file = readdir($dp)) {
-                        $len = strlen($file);
-                        if ($len > 5) {
-                            $ext = substr($file, $len-5, 5);
-                            if ($ext === '.json') {
-                              $template = substr($file, 0, $len-5);
-                              if ( $template !== 'conversions') {
-                                $ListTemplates[$i]=$template;
-                                $i++;
-                              }
-                            }
+                    $dataPath = __DIR__ . '/../../data/';
+                    $listTemplates = array();
+                    $files = glob($dataPath . '*.json');
+                    if (is_array($files)) {
+                      foreach ($files as $file) {
+                        $template = basename($file, '.json');
+                        if ($template !== '' && strtolower($template) !== 'conversions') {
+                          $listTemplates[] = $template;
                         }
+                      }
                     }
-            
-                    closedir($dp);
-                    sort($ListTemplates);
-                    $i=0;
-                    while ($i < count($ListTemplates)) {
-                        echo '<option value="'.$ListTemplates[$i].'">'.$ListTemplates[$i].'</option>';
-                        $i++;
+                    sort($listTemplates, SORT_NATURAL | SORT_FLAG_CASE);
+                    foreach ($listTemplates as $template) {
+                      $escaped = htmlspecialchars($template, ENT_QUOTES, 'UTF-8');
+                      echo '<option value="' . $escaped . '">' . $escaped . '</option>';
                     }
                   ?>
                 </select>
@@ -161,7 +167,7 @@
             <div class="form-group">
               <label class="col-sm-3 control-label">{{Exportation}}</label>
               <div class="col-sm-4">
-                <input type="text" id="idNomNas" class="form-control" placeholder="{{Nom Nas}}" />
+                <input type="text" id="idNomNas" class="form-control" placeholder="{{Nom du modèle NAS}}" />
               </div>
               <div class="col-sm-4">
                 <a class="btn btn-primary" id="idExporter"><i class="fa fa-save"></i> {{Exécuter}}</a>
@@ -173,7 +179,7 @@
       <div role="tabpanel" class="tab-pane" id="commandtab">
         <a class="btn btn-success btn-sm cmdAction pull-right" data-action="add" style="margin-top:5px;"><i class="fa fa-plus-circle"></i> {{Commandes}}</a><br/><br/>
         <table id="table_cmd" class="table table-bordered table-condensed">
-        <thead>
+          <thead>
             <tr>
               <th>{{Id}}</th>
               <th>{{Nom}}</th>
